@@ -31,6 +31,7 @@ export class LandingStack extends cdk.Stack {
       environment: props.environment,
       siteName: 'landing',
       primaryDomain: props.domains.landing,
+      frameSrc: [`https://${props.domains.start}`],
     });
 
     new cdk.CfnOutput(this, 'LandingBucketName', {

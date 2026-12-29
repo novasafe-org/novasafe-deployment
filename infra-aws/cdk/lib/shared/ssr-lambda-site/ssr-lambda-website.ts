@@ -10,7 +10,11 @@ import * as path from 'path';
 import type { NovaSafeEnvironment } from '../environments';
 import { bucketName, lambdaName, physicalName } from '../naming';
 import { SiteCertificateStack } from '../static-site/certificate-stack';
-import { StaticSiteCloudFrontPolicies, type StaticSiteSecurityProfile } from '../static-site/cloudfront-policies';
+import {
+  createSecurityHeadersPolicy,
+  StaticSiteCloudFrontPolicies,
+  type StaticSiteSecurityProfile,
+} from '../static-site/cloudfront-policies';
 import { resolveStaticSiteDomainNames, type StaticSiteDomainNames } from '../static-site/domain-names';
 
 export interface SsrLambdaWebsiteProps {
@@ -28,6 +32,10 @@ export interface SsrLambdaWebsiteProps {
   readonly importContentBucket?: boolean;
   /** CloudFront CSP profile (auth uses Google Identity Services). */
   readonly securityProfile?: StaticSiteSecurityProfile;
+  /** Login path that the marketing site may embed in the sign-in modal. */
+  readonly loginEmbedPath?: string;
+  /** Origins allowed to frame {@link loginEmbedPath}. */
+  readonly loginFrameAncestors?: readonly string[];
   /** Non-secret runtime env for the container (VITE_* URLs, etc.). */
   readonly environmentVariables?: Record<string, string>;
 }
@@ -168,6 +176,21 @@ export class SsrLambdaWebsite extends Construct {
       responseHeadersPolicy: this.policies.responseHeadersPolicy,
     };
 
+    const loginEmbedBehavior: Record<string, cloudfront.BehaviorOptions> =
+      props.loginEmbedPath && props.loginFrameAncestors?.length
+        ? {
+            [`${props.loginEmbedPath}*`]: {
+              ...ssrBehavior,
+              responseHeadersPolicy: createSecurityHeadersPolicy(this, 'LoginEmbedHeaders', {
+                name: `${physicalName(environment, `${siteName}-login`)}-security-headers`,
+                comment: `Embeddable login headers for ${primaryDomain}${props.loginEmbedPath}`,
+                securityProfile: props.securityProfile ?? 'default',
+                frameAncestors: props.loginFrameAncestors,
+              }),
+            },
+          }
+        : {};
+
     this.distribution = new cloudfront.Distribution(this, 'Distribution', {
       comment: `NovaSafe ${siteName} SSR (${environment.name})`,
       domainNames: [...this.domainNames.all],
@@ -178,6 +201,7 @@ export class SsrLambdaWebsite extends Construct {
       enableIpv6: true,
       defaultBehavior: ssrBehavior,
       additionalBehaviors: {
+        ...loginEmbedBehavior,
         '/assets/*': {
           origin: assetsOrigin,
           viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
