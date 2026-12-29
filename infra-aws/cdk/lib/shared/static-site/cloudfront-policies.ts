@@ -7,7 +7,16 @@ import { physicalName } from '../naming';
 /** Extra CSP / header rules for sites that load third-party scripts at runtime. */
 export type StaticSiteSecurityProfile = 'default' | 'google-sign-in';
 
-function buildContentSecurityPolicy(profile: StaticSiteSecurityProfile): string {
+export interface SecurityHeadersPolicyOptions {
+  readonly frameAncestors?: readonly string[];
+  readonly frameSrc?: readonly string[];
+  readonly crossOriginResourcePolicy?: 'same-origin' | 'same-site' | 'cross-origin';
+}
+
+function buildContentSecurityPolicy(
+  profile: StaticSiteSecurityProfile,
+  options: SecurityHeadersPolicyOptions = {},
+): string {
   const scriptSrc =
     profile === 'google-sign-in'
       ? "script-src 'self' 'unsafe-inline' https://accounts.google.com"
@@ -18,6 +27,10 @@ function buildContentSecurityPolicy(profile: StaticSiteSecurityProfile): string 
       ? "connect-src 'self' https://*.novasafe.io https://accounts.google.com https://oauth2.googleapis.com"
       : "connect-src 'self' https://*.novasafe.io";
 
+  const frameAncestors = options.frameAncestors?.length
+    ? `frame-ancestors ${options.frameAncestors.join(' ')}`
+    : "frame-ancestors 'none'";
+
   const directives = [
     "default-src 'self'",
     scriptSrc,
@@ -25,13 +38,15 @@ function buildContentSecurityPolicy(profile: StaticSiteSecurityProfile): string 
     "img-src 'self' data: https:",
     "font-src 'self' data: https://fonts.gstatic.com",
     connectSrc,
-    "frame-ancestors 'none'",
+    frameAncestors,
     "base-uri 'self'",
     "form-action 'self'",
   ];
 
   if (profile === 'google-sign-in') {
     directives.push("frame-src 'self' https://accounts.google.com");
+  } else if (options.frameSrc?.length) {
+    directives.push(`frame-src 'self' ${options.frameSrc.join(' ')}`);
   }
 
   return directives.join('; ');
@@ -60,15 +75,13 @@ export class StaticSiteCloudFrontPolicies extends Construct {
       readonly siteName: string;
       readonly primaryDomain: string;
       readonly securityProfile?: StaticSiteSecurityProfile;
+      readonly frameSrc?: readonly string[];
     },
   ) {
     super(scope, id);
 
     const prefix = physicalName(props.environment, props.siteName);
     const securityProfile = props.securityProfile ?? 'default';
-    const contentSecurityPolicy = buildContentSecurityPolicy(securityProfile);
-    const crossOriginOpenerPolicy =
-      securityProfile === 'google-sign-in' ? 'same-origin-allow-popups' : 'same-origin';
 
     this.htmlCachePolicy = new cloudfront.CachePolicy(this, 'HtmlCachePolicy', {
       cachePolicyName: `${prefix}-html-cache`,
@@ -104,58 +117,87 @@ export class StaticSiteCloudFrontPolicies extends Construct {
       cookieBehavior: cloudfront.OriginRequestCookieBehavior.none(),
     });
 
-    this.responseHeadersPolicy = new cloudfront.ResponseHeadersPolicy(
-      this,
-      'ResponseHeadersPolicy',
-      {
-        responseHeadersPolicyName: `${prefix}-security-headers`,
-        comment: `Security headers for ${props.primaryDomain}`,
-        securityHeadersBehavior: {
-          strictTransportSecurity: {
-            accessControlMaxAge: cdk.Duration.days(365),
-            includeSubdomains: true,
-            preload: true,
-            override: true,
-          },
-          contentTypeOptions: { override: true },
-          frameOptions: {
-            frameOption: cloudfront.HeadersFrameOption.DENY,
-            override: true,
-          },
-          referrerPolicy: {
-            referrerPolicy: cloudfront.HeadersReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN,
-            override: true,
-          },
-          contentSecurityPolicy: {
-            contentSecurityPolicy,
-            override: true,
-          },
-          xssProtection: {
-            protection: true,
-            modeBlock: true,
-            override: true,
-          },
-        },
-        customHeadersBehavior: {
-          customHeaders: [
-            {
-              header: 'Permissions-Policy',
-              value: 'camera=(), microphone=(), geolocation=(), payment=()',
-              override: true,
-            },
-            {
-              header: 'Cross-Origin-Opener-Policy',
-              value: crossOriginOpenerPolicy,
-              override: true,
-            },
-            {
-              header: 'Cross-Origin-Resource-Policy',
-              value: 'same-origin',
-              override: true,
-            },
-          ],
-        },
-      },
-    );
+    this.responseHeadersPolicy = createSecurityHeadersPolicy(this, 'ResponseHeadersPolicy', {
+      name: `${prefix}-security-headers`,
+      comment: `Security headers for ${props.primaryDomain}`,
+      securityProfile,
+      ...(props.frameSrc !== undefined ? { frameSrc: props.frameSrc } : {}),
+    });
   }
+}
+
+/** Security response headers for a given profile. */
+export function createSecurityHeadersPolicy(
+  scope: Construct,
+  id: string,
+  props: {
+    readonly name: string;
+    readonly comment: string;
+    readonly securityProfile: StaticSiteSecurityProfile;
+  } & SecurityHeadersPolicyOptions,
+): cloudfront.ResponseHeadersPolicy {
+  const { securityProfile } = props;
+  const embeddable = Boolean(props.frameAncestors?.length);
+  const contentSecurityPolicy = buildContentSecurityPolicy(securityProfile, {
+    ...(props.frameAncestors !== undefined ? { frameAncestors: props.frameAncestors } : {}),
+    ...(props.frameSrc !== undefined ? { frameSrc: props.frameSrc } : {}),
+  });
+  const crossOriginOpenerPolicy =
+    securityProfile === 'google-sign-in' ? 'same-origin-allow-popups' : 'same-origin';
+  const crossOriginResourcePolicy =
+    props.crossOriginResourcePolicy ?? (embeddable ? 'same-site' : 'same-origin');
+
+  return new cloudfront.ResponseHeadersPolicy(scope, id, {
+    responseHeadersPolicyName: props.name,
+    comment: props.comment,
+    securityHeadersBehavior: {
+      strictTransportSecurity: {
+        accessControlMaxAge: cdk.Duration.days(365),
+        includeSubdomains: true,
+        preload: true,
+        override: true,
+      },
+      contentTypeOptions: { override: true },
+      ...(embeddable
+        ? {}
+        : {
+            frameOptions: {
+              frameOption: cloudfront.HeadersFrameOption.DENY,
+              override: true,
+            },
+          }),
+      referrerPolicy: {
+        referrerPolicy: cloudfront.HeadersReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN,
+        override: true,
+      },
+      contentSecurityPolicy: {
+        contentSecurityPolicy,
+        override: true,
+      },
+      xssProtection: {
+        protection: true,
+        modeBlock: true,
+        override: true,
+      },
+    },
+    customHeadersBehavior: {
+      customHeaders: [
+        {
+          header: 'Permissions-Policy',
+          value: 'camera=(), microphone=(), geolocation=(), payment=()',
+          override: true,
+        },
+        {
+          header: 'Cross-Origin-Opener-Policy',
+          value: crossOriginOpenerPolicy,
+          override: true,
+        },
+        {
+          header: 'Cross-Origin-Resource-Policy',
+          value: crossOriginResourcePolicy,
+          override: true,
+        },
+      ],
+    },
+  });
 }

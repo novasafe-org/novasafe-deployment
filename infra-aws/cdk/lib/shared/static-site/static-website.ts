@@ -19,6 +19,8 @@ export interface StaticWebsiteProps {
   readonly primaryDomain: string;
   /** Include `www.` alias — defaults to true for production only. */
   readonly includeWwwAlias?: boolean;
+  /** Extra origins this site may embed, such as the auth login page. */
+  readonly frameSrc?: readonly string[];
 }
 
 /**
@@ -115,6 +117,7 @@ export class StaticWebsite extends Construct {
       environment,
       siteName,
       primaryDomain,
+      ...(props.frameSrc !== undefined ? { frameSrc: props.frameSrc } : {}),
     });
 
     const defaultBehavior: cloudfront.BehaviorOptions = {

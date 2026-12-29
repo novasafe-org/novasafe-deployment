@@ -27,6 +27,13 @@ export class AuthStack extends cdk.Stack {
       includeWwwAlias: false,
       importContentBucket: props.environment.name === 'production',
       securityProfile: 'google-sign-in',
+      loginEmbedPath: '/login',
+      loginFrameAncestors: [
+        `https://${props.domains.landing}`,
+        ...(props.environment.name === 'production'
+          ? [`https://www.${props.domains.landing}`]
+          : []),
+      ],
       environmentVariables: {
         ...ssrSessionEnvironmentVariables(props.domains),
         VITE_AUTH_URL: `https://${props.domains.start}`,

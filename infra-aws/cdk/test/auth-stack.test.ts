@@ -58,6 +58,34 @@ describe('AuthStack', () => {
         }),
       }),
     });
+
+    template.hasResourceProperties('AWS::CloudFront::Distribution', {
+      DistributionConfig: Match.objectLike({
+        CacheBehaviors: Match.arrayWith([Match.objectLike({ PathPattern: '/login*' })]),
+      }),
+    });
+
+    template.hasResourceProperties('AWS::CloudFront::ResponseHeadersPolicy', {
+      ResponseHeadersPolicyConfig: Match.objectLike({
+        Name: Match.stringLikeRegexp('auth-login-security-headers'),
+        SecurityHeadersConfig: Match.objectLike({
+          FrameOptions: Match.absent(),
+          ContentSecurityPolicy: Match.objectLike({
+            ContentSecurityPolicy: Match.stringLikeRegexp(
+              'frame-ancestors https://dev\\.novasafe\\.io',
+            ),
+          }),
+        }),
+        CustomHeadersConfig: Match.objectLike({
+          Items: Match.arrayWith([
+            Match.objectLike({
+              Header: 'Cross-Origin-Resource-Policy',
+              Value: 'same-site',
+            }),
+          ]),
+        }),
+      }),
+    });
   });
 
   it('imports existing content bucket in production', () => {
@@ -77,6 +105,19 @@ describe('AuthStack', () => {
     template.resourceCountIs('AWS::S3::BucketPolicy', 2);
     template.hasOutput('AuthBucketName', {
       Value: `novasafe-prod-bucket-auth-${environment.awsAccount}`,
+    });
+
+    template.hasResourceProperties('AWS::CloudFront::ResponseHeadersPolicy', {
+      ResponseHeadersPolicyConfig: Match.objectLike({
+        Name: Match.stringLikeRegexp('auth-login-security-headers'),
+        SecurityHeadersConfig: Match.objectLike({
+          ContentSecurityPolicy: Match.objectLike({
+            ContentSecurityPolicy: Match.stringLikeRegexp(
+              'frame-ancestors https://novasafe\\.io https://www\\.novasafe\\.io',
+            ),
+          }),
+        }),
+      }),
     });
   });
 });

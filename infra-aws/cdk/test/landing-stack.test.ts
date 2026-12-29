@@ -45,7 +45,7 @@ describe('LandingStack', () => {
         SecurityHeadersConfig: Match.objectLike({
           ContentSecurityPolicy: Match.objectLike({
             ContentSecurityPolicy: Match.stringLikeRegexp(
-              "connect-src 'self' https://\\*\\.novasafe\\.io",
+              "connect-src 'self' https://\\*\\.novasafe\\.io.*frame-src 'self' https://dev\\.start\\.novasafe\\.io",
             ),
           }),
         }),
